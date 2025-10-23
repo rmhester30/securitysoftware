@@ -1,0 +1,322 @@
+version: 2.1
+
+# Orbs for common functionality
+orbs:
+  node: circleci/node@5.1.0
+  codecov: codecov/codecov@3.2.4
+
+# Reusable commands
+commands:
+  install-dependencies:
+    description: "Install npm dependencies with caching"
+    steps:
+      - node/install-packages:
+          pkg-manager: npm
+          cache-version: v1
+
+  setup-electron-cache:
+    description: "Setup Electron caching"
+    steps:
+      - restore_cache:
+          keys:
+            - electron-cache-v1-{{ checksum "package-lock.json" }}
+            - electron-cache-v1-
+      - run:
+          name: Create Electron cache directory
+          command: mkdir -p ~/.cache/electron
+      - save_cache:
+          key: electron-cache-v1-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.cache/electron
+
+# Job definitions
+jobs:
+  # Security scanning job
+  security-scan:
+    docker:
+      - image: cimg/node:18.18.2
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: Run npm audit
+          command: npm audit --audit-level=high
+      - run:
+          name: Install Snyk CLI
+          command: npm install -g snyk
+      - run:
+          name: Run Snyk security scan
+          command: snyk test --severity-threshold=high
+          environment:
+            SNYK_TOKEN: ${SNYK_TOKEN}
+      - store_artifacts:
+          path: snyk-results.json
+          destination: security-reports
+
+  # Lint and code quality
+  lint:
+    docker:
+      - image: cimg/node:18.18.2
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: TypeScript compilation check
+          command: npx tsc --noEmit
+      - run:
+          name: Code formatting check
+          command: npx prettier --check "src/**/*.{ts,tsx,js,jsx,json,md}"
+      - store_artifacts:
+          path: lint-results
+          destination: lint-reports
+
+  # Unit tests
+  unit-tests:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: medium
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: Run unit tests
+          command: npm run test:unit
+      - store_test_results:
+          path: coverage
+      - store_artifacts:
+          path: coverage
+          destination: unit-test-coverage
+
+  # Integration tests
+  integration-tests:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: medium
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: Run integration tests
+          command: npm run test:integration
+      - store_test_results:
+          path: coverage
+      - store_artifacts:
+          path: coverage
+          destination: integration-test-coverage
+
+  # Security tests
+  security-tests:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: medium
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: Run security tests
+          command: npm run test:security
+      - store_test_results:
+          path: coverage
+      - store_artifacts:
+          path: coverage
+          destination: security-test-coverage
+
+  # Authentication tests
+  auth-tests:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: medium
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: Run authentication tests
+          command: npm run test:auth
+      - store_test_results:
+          path: coverage
+      - store_artifacts:
+          path: coverage
+          destination: auth-test-coverage
+
+  # Full test coverage
+  test-coverage:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: large
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: Run all tests with coverage
+          command: npm run test:coverage
+      - codecov/upload:
+          file: coverage/lcov.info
+          flags: unittests
+      - store_test_results:
+          path: coverage
+      - store_artifacts:
+          path: coverage
+          destination: full-coverage-report
+
+  # Build for Linux
+  build-linux:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: large
+    steps:
+      - checkout
+      - install-dependencies
+      - setup-electron-cache
+      - run:
+          name: Build application
+          command: npm run build
+      - run:
+          name: Build Electron app for Linux
+          command: npm run dist
+      - store_artifacts:
+          path: release
+          destination: linux-build
+
+  # Build for Windows (using Wine)
+  build-windows:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: large
+    steps:
+      - checkout
+      - run:
+          name: Install Wine
+          command: |
+            sudo dpkg --add-architecture i386
+            sudo apt-get update
+            sudo apt-get install -y wine wine32
+      - install-dependencies
+      - setup-electron-cache
+      - run:
+          name: Build application
+          command: npm run build
+      - run:
+          name: Build Electron app for Windows
+          command: npm run dist-win
+          environment:
+            WINEARCH: win32
+      - store_artifacts:
+          path: release
+          destination: windows-build
+
+  # Performance tests
+  performance-tests:
+    docker:
+      - image: cimg/node:18.18.2
+    resource_class: medium
+    steps:
+      - checkout
+      - install-dependencies
+      - run:
+          name: Run performance benchmarks
+          command: |
+            echo "Running authentication performance tests..."
+            time npm run test:auth
+            echo "Performance test completed"
+      - store_artifacts:
+          path: performance-results
+          destination: performance-reports
+
+  # Deploy (placeholder)
+  deploy:
+    docker:
+      - image: cimg/node:18.18.2
+    steps:
+      - checkout
+      - run:
+          name: Deploy application
+          command: |
+            echo "Deployment step - configure based on your deployment strategy"
+            echo "This could include:"
+            echo "- Publishing to npm registry"
+            echo "- Uploading to S3"
+            echo "- Deploying to app stores"
+            echo "- Creating GitHub releases"
+
+# Workflow definitions
+workflows:
+  version: 2
+
+  # Main CI/CD workflow
+  ci-cd:
+    jobs:
+      # Security and quality gates
+      - security-scan:
+          context: security-context
+      - lint
+
+      # Testing phase
+      - unit-tests:
+          requires:
+            - lint
+      - integration-tests:
+          requires:
+            - unit-tests
+      - security-tests:
+          requires:
+            - unit-tests
+      - auth-tests:
+          requires:
+            - unit-tests
+      
+      # Coverage reporting
+      - test-coverage:
+          requires:
+            - unit-tests
+            - integration-tests
+            - security-tests
+            - auth-tests
+
+      # Build phase
+      - build-linux:
+          requires:
+            - test-coverage
+            - security-scan
+      - build-windows:
+          requires:
+            - test-coverage
+            - security-scan
+
+      # Performance testing
+      - performance-tests:
+          requires:
+            - build-linux
+
+      # Deployment (only on main branch)
+      - deploy:
+          requires:
+            - build-linux
+            - build-windows
+            - performance-tests
+          filters:
+            branches:
+              only: main
+
+  # Nightly security scan
+  nightly-security:
+    triggers:
+      - schedule:
+          cron: "0 2 * * *"  # 2 AM UTC daily
+          filters:
+            branches:
+              only: main
+    jobs:
+      - security-scan:
+          context: security-context
+
+  # Weekly full test suite
+  weekly-full-test:
+    triggers:
+      - schedule:
+          cron: "0 6 * * 0"  # 6 AM UTC every Sunday
+          filters:
+            branches:
+              only: main
+    jobs:
+      - test-coverage
+      - performance-tests

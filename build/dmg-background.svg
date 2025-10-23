@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="380" viewBox="0 0 540 380">
+  <defs>
+    <linearGradient id="bgGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#f8fafc"/>
+      <stop offset="100%" style="stop-color:#e2e8f0"/>
+    </linearGradient>
+    <linearGradient id="headerGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1e40af"/>
+      <stop offset="100%" style="stop-color:#3b82f6"/>
+    </linearGradient>
+  </defs>
+  
+  <!-- Background -->
+  <rect width="540" height="380" fill="url(#bgGradient)"/>
+  
+  <!-- Header banner -->
+  <rect x="0" y="0" width="540" height="80" fill="url(#headerGradient)"/>
+  
+  <!-- Title -->
+  <text x="270" y="35" text-anchor="middle" font-family="San Francisco, Arial, sans-serif" 
+        font-size="28" font-weight="bold" fill="#ffffff">EntGradeSec</text>
+  <text x="270" y="60" text-anchor="middle" font-family="San Francisco, Arial, sans-serif" 
+        font-size="16" fill="#e2e8f0">Enterprise Security Solution</text>
+  
+  <!-- Instruction text -->
+  <text x="270" y="320" text-anchor="middle" font-family="San Francisco, Arial, sans-serif" 
+        font-size="14" fill="#64748b">Drag EntGradeSec to Applications to install</text>
+  
+  <!-- Arrow -->
+  <path d="M320 220 L380 220 L370 210 M380 220 L370 230" 
+        stroke="#64748b" stroke-width="2" fill="none"/>
+  
+  <!-- Decorative elements -->
+  <circle cx="50" cy="150" r="3" fill="#3b82f6" opacity="0.3"/>
+  <circle cx="490" cy="180" r="4" fill="#1e40af" opacity="0.2"/>
+  <circle cx="80" cy="300" r="2" fill="#6366f1" opacity="0.4"/>
+  <circle cx="460" cy="320" r="3" fill="#3b82f6" opacity="0.3"/>
+</svg>

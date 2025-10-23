@@ -1,0 +1,90 @@
+{
+  "providers": {
+    "activeDirectory": {
+      "domain": "company.local",
+      "url": "ldap://dc.company.local:389",
+      "baseDN": "DC=company,DC=local",
+      "username": "CN=service-account,OU=Service Accounts,DC=company,DC=local",
+      "password": "your-service-account-password",
+      "attributes": {
+        "user": [
+          "sAMAccountName",
+          "userPrincipalName", 
+          "displayName",
+          "givenName",
+          "sn",
+          "mail",
+          "department",
+          "title",
+          "manager",
+          "distinguishedName",
+          "userAccountControl",
+          "pwdLastSet",
+          "objectGUID"
+        ],
+        "group": [
+          "sAMAccountName",
+          "cn",
+          "description",
+          "member",
+          "distinguishedName",
+          "groupType",
+          "objectGUID"
+        ]
+      },
+      "security": {
+        "tls": true,
+        "certificate": "/path/to/ca-certificate.pem"
+      }
+    },
+    "auth0": {
+      "domain": "your-tenant.auth0.com",
+      "clientId": "your-auth0-client-id",
+      "clientSecret": "your-auth0-client-secret",
+      "audience": "https://your-api.company.com",
+      "scope": "openid profile email read:security",
+      "redirectUri": "http://localhost:3000/callback",
+      "logoutUri": "http://localhost:3000/logout"
+    },
+    "okta": {
+      "domain": "your-org.okta.com",
+      "clientId": "your-okta-client-id",
+      "clientSecret": "your-okta-client-secret",
+      "redirectUri": "http://localhost:3000/callback",
+      "logoutRedirectUri": "http://localhost:3000/logout",
+      "scopes": ["openid", "profile", "email", "groups"],
+      "pkce": true
+    }
+  },
+  "cloud": {
+    "provider": "hybrid",
+    "region": "us-east-1",
+    "endpoints": {
+      "api": "https://api.entgradesec.com",
+      "auth": "https://auth.entgradesec.com",
+      "telemetry": "https://telemetry.entgradesec.com"
+    },
+    "credentials": {
+      "clientId": "your-cloud-client-id",
+      "clientSecret": "your-cloud-client-secret",
+      "tenantId": "your-tenant-id"
+    },
+    "features": {
+      "sso": true,
+      "mfa": true,
+      "conditionalAccess": true,
+      "deviceCompliance": true
+    }
+  },
+  "session": {
+    "timeout": 28800000,
+    "refreshThreshold": 300000,
+    "maxConcurrentSessions": 3
+  },
+  "security": {
+    "enforcePasswordPolicy": true,
+    "requireMFA": false,
+    "allowGuestAccess": false,
+    "auditLogging": true
+  }
+}

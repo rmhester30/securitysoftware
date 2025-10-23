@@ -1,0 +1,1 @@
+For straightforward tasks, minimize explanations and focus on code. Respond as usual for complex tasks.
