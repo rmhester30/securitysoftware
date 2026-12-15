@@ -2,6 +2,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import chokidar from 'chokidar'
 import { EventEmitter } from 'events'
+import { randomUUID } from 'crypto'
 
 export interface ThreatEvent {
   id: string
@@ -38,12 +39,12 @@ export class RansomwareProtectionService extends EventEmitter {
   private threatLog: ThreatEvent[] = []
   private quarantineDir: string
   private protectionStatus: ProtectionStatus = {
-    realTimeScanning: true,
+    realTimeScanning: false,
     behaviorMonitoring: true,
-    networkTrafficAnalysis: true,
-    backupProtection: true,
-    processInjectionDetection: true,
-    cryptolockerPrevention: true
+    networkTrafficAnalysis: false,
+    backupProtection: false,
+    processInjectionDetection: false,
+    cryptolockerPrevention: false
   }
   
   private suspiciousExtensions = new Set([
@@ -63,7 +64,18 @@ export class RansomwareProtectionService extends EventEmitter {
   ]
 
   private rapidFileModificationThreshold = 50 // files per minute
-  private recentFileModifications: Map<string, Date[]> = new Map()
+  private recentFileModifications = new Map<string, Map<string, number>>()
+  private canaries = new Set<string>()
+  private lastBurst = new Map<string, number>()
+
+  /** Register an existing, dedicated decoy file; never creates or modifies user files. */
+  public registerCanary(filePath: string): void {
+    this.canaries.add(path.resolve(filePath))
+  }
+
+  public unregisterCanary(filePath: string): void {
+    this.canaries.delete(path.resolve(filePath))
+  }
 
   constructor(quarantineDirectory: string = './quarantine') {
     super()
@@ -102,10 +114,16 @@ export class RansomwareProtectionService extends EventEmitter {
         .on('add', (filePath) => this.handleFileEvent(filePath, 'add'))
         .on('change', (filePath) => this.handleFileEvent(filePath, 'change'))
         .on('unlink', (filePath) => this.handleFileEvent(filePath, 'unlink'))
+        .on('ready', () => { if (this.watchers.get(watchPath) === watcher) this.protectionStatus.realTimeScanning = true })
+        .on('error', (error) => {
+          this.protectionStatus.realTimeScanning = false
+          this.emit('monitoring-error', { watchPath, error: String(error) })
+        })
 
       this.watchers.set(watchPath, watcher)
     })
 
+    this.protectionStatus.realTimeScanning = false
     this.emit('protection-started', { watchPaths })
   }
 
@@ -114,6 +132,9 @@ export class RansomwareProtectionService extends EventEmitter {
       watcher.close()
     })
     this.watchers.clear()
+    this.recentFileModifications.clear()
+    this.lastBurst.clear()
+    this.protectionStatus.realTimeScanning = false
     this.emit('protection-stopped')
   }
 
@@ -122,7 +143,11 @@ export class RansomwareProtectionService extends EventEmitter {
     
     try {
       // Track rapid file modifications for behavioral analysis
+      if (!this.protectionStatus.behaviorMonitoring) return
       this.trackFileModification(filePath, timestamp)
+      if (this.canaries.has(path.resolve(filePath))) {
+        this.reportThreat({ id: randomUUID(), name: 'Ransomware canary changed', severity: 'critical', status: 'detected', detection: 'Behavioral Canary', timestamp: timestamp.toISOString(), source: filePath, confidence: 80, actions: ['Investigate originating process', 'Review authorized containment'], filePath })
+      }
       
       // Skip if file no longer exists (for unlink events)
       if (eventType === 'unlink') {
@@ -146,13 +171,9 @@ export class RansomwareProtectionService extends EventEmitter {
       
       if (threats.length > 0) {
         threats.forEach(threat => {
-          this.threatLog.push(threat)
-          this.emit('threat-detected', threat)
-          
-          // Auto-quarantine critical threats
-          if (threat.severity === 'critical') {
-            this.quarantineFile(filePath, threat.id)
-          }
+          this.reportThreat(threat)
+          // Filesystem notifications do not establish process identity or authorization.
+          // Never remove or quarantine user data based on these heuristics.
         })
       }
 
@@ -162,32 +183,31 @@ export class RansomwareProtectionService extends EventEmitter {
   }
 
   private trackFileModification(filePath: string, timestamp: Date): void {
-    const directory = path.dirname(filePath)
-    
-    if (!this.recentFileModifications.has(directory)) {
-      this.recentFileModifications.set(directory, [])
+    const directory = path.dirname(path.resolve(filePath))
+    const now = timestamp.getTime()
+    const cutoff = now - 60_000
+    // Bound state and expire inactive directories.
+    for (const [dir, files] of this.recentFileModifications) {
+      for (const [file, time] of files) if (time <= cutoff) files.delete(file)
+      if (!files.size) { this.recentFileModifications.delete(dir); this.lastBurst.delete(dir) }
     }
-    
-    const modifications = this.recentFileModifications.get(directory)!
-    modifications.push(timestamp)
-    
-    // Keep only modifications from the last minute
-    const oneMinuteAgo = new Date(timestamp.getTime() - 60000)
-    const recentModifications = modifications.filter(t => t > oneMinuteAgo)
-    this.recentFileModifications.set(directory, recentModifications)
-    
-    // Check for rapid file modification (potential ransomware behavior)
-    if (recentModifications.length > this.rapidFileModificationThreshold) {
+    if (!this.recentFileModifications.has(directory) && this.recentFileModifications.size >= 1024) {
+      const oldest = this.recentFileModifications.keys().next().value
+      if (oldest !== undefined) { this.recentFileModifications.delete(oldest); this.lastBurst.delete(oldest) }
+    }
+    const files = this.recentFileModifications.get(directory) ?? new Map<string, number>()
+    files.set(path.resolve(filePath), now)
+    if (files.size > 256) {
+      const oldest = files.keys().next().value
+      if (oldest !== undefined) files.delete(oldest)
+    }
+    this.recentFileModifications.set(directory, files)
+    if (files.size >= this.rapidFileModificationThreshold && now - (this.lastBurst.get(directory) ?? -Infinity) >= 60_000) {
+      this.lastBurst.set(directory, now)
       this.reportThreat({
-        id: `RW-${Date.now()}-RAPID`,
-        name: 'Rapid File Modification Detected',
-        severity: 'high',
-        status: 'detected',
-        detection: 'Behavioral Analysis',
-        timestamp: timestamp.toLocaleTimeString(),
-        source: directory,
-        confidence: 85,
-        actions: ['Directory Monitoring Increased']
+        id: randomUUID(), name: 'Rapid distinct file modifications', severity: 'high',
+        status: 'detected', detection: 'Behavioral Analysis', timestamp: timestamp.toISOString(),
+        source: directory, confidence: 60, actions: ['Investigate file activity', 'Correlate endpoint process telemetry']
       })
     }
   }
@@ -200,14 +220,14 @@ export class RansomwareProtectionService extends EventEmitter {
     // 1. Extension-based detection
     if (this.suspiciousExtensions.has(fileExt)) {
       threats.push({
-        id: `RW-${Date.now()}-EXT`,
+        id: randomUUID(),
         name: 'Suspicious File Extension',
         severity: 'high',
         status: 'detected',
         detection: 'Signature Analysis',
-        timestamp: fileEvent.timestamp.toLocaleTimeString(),
+        timestamp: fileEvent.timestamp.toISOString(),
         source: filePath,
-        confidence: 90,
+        confidence: 60,
         actions: ['File Flagged'],
         filePath
       })
@@ -217,34 +237,34 @@ export class RansomwareProtectionService extends EventEmitter {
     const matchesPattern = this.suspiciousPatterns.some(pattern => pattern.test(fileName))
     if (matchesPattern) {
       threats.push({
-        id: `RW-${Date.now()}-PATTERN`,
+        id: randomUUID(),
         name: 'Ransomware File Pattern',
         severity: 'critical',
         status: 'detected',
         detection: 'Heuristic Analysis',
-        timestamp: fileEvent.timestamp.toLocaleTimeString(),
+        timestamp: fileEvent.timestamp.toISOString(),
         source: filePath,
-        confidence: 95,
-        actions: ['File Quarantined'],
+        confidence: 65,
+        actions: ['Review suspicious filename'],
         filePath
       })
     }
 
     // 3. Content-based analysis for text files
-    if (this.isTextFile(fileExt)) {
+    if (this.isTextFile(fileExt) && fileEvent.size !== undefined && fileEvent.size <= 65536) {
       try {
         const content = await fs.promises.readFile(filePath, 'utf8')
         if (this.containsRansomwareContent(content)) {
           threats.push({
-            id: `RW-${Date.now()}-CONTENT`,
+            id: randomUUID(),
             name: 'Ransom Note Detected',
             severity: 'critical',
             status: 'detected',
             detection: 'Content Analysis',
-            timestamp: fileEvent.timestamp.toLocaleTimeString(),
+            timestamp: fileEvent.timestamp.toISOString(),
             source: filePath,
-            confidence: 98,
-            actions: ['File Quarantined', 'Network Alert Sent'],
+            confidence: 65,
+            actions: ['Review suspected ransom note'],
             filePath
           })
         }
@@ -259,14 +279,14 @@ export class RansomwareProtectionService extends EventEmitter {
         const entropy = await this.calculateFileEntropy(filePath)
         if (entropy > 7.5) { // High entropy suggests encryption
           threats.push({
-            id: `RW-${Date.now()}-ENTROPY`,
+            id: randomUUID(),
             name: 'High Entropy File (Possibly Encrypted)',
             severity: 'medium',
             status: 'investigating',
             detection: 'Entropy Analysis',
-            timestamp: fileEvent.timestamp.toLocaleTimeString(),
+            timestamp: fileEvent.timestamp.toISOString(),
             source: filePath,
-            confidence: 70,
+            confidence: 30,
             actions: ['File Analyzed'],
             filePath
           })
@@ -303,7 +323,7 @@ export class RansomwareProtectionService extends EventEmitter {
       lowerContent.includes(keyword)
     ).length
 
-    return keywordCount >= 3 // Threshold for ransom note detection
+    return lowerContent.includes('your files have been encrypted') && keywordCount >= 3
   }
 
   private async calculateFileEntropy(filePath: string): Promise<number> {
@@ -327,22 +347,9 @@ export class RansomwareProtectionService extends EventEmitter {
     return entropy
   }
 
-  private async quarantineFile(filePath: string, threatId: string): Promise<void> {
-    try {
-      const fileName = path.basename(filePath)
-      const quarantinePath = path.join(this.quarantineDir, `${threatId}_${fileName}`)
-      
-      await fs.promises.copyFile(filePath, quarantinePath)
-      await fs.promises.unlink(filePath)
-      
-      this.emit('file-quarantined', { originalPath: filePath, quarantinePath, threatId })
-    } catch (error) {
-      console.error('Failed to quarantine file:', error)
-    }
-  }
-
   private reportThreat(threat: ThreatEvent): void {
     this.threatLog.push(threat)
+    if (this.threatLog.length > 10000) this.threatLog.shift()
     this.emit('threat-detected', threat)
   }
 
@@ -355,7 +362,8 @@ export class RansomwareProtectionService extends EventEmitter {
   }
 
   public updateProtectionStatus(updates: Partial<ProtectionStatus>): void {
-    this.protectionStatus = { ...this.protectionStatus, ...updates }
+    // Unsupported capabilities must not be advertised as active.
+    if (typeof updates.behaviorMonitoring === 'boolean') this.protectionStatus.behaviorMonitoring = updates.behaviorMonitoring
     this.emit('protection-status-updated', this.protectionStatus)
   }
 
@@ -369,12 +377,13 @@ export class RansomwareProtectionService extends EventEmitter {
 
   public async restoreQuarantinedFile(fileName: string, restorePath: string): Promise<boolean> {
     try {
+      if (!fileName || fileName !== path.basename(fileName) || fileName === '.' || fileName === '..') return false
       const quarantinePath = path.join(this.quarantineDir, fileName)
-      if (!fs.existsSync(quarantinePath)) {
+      if (!fs.existsSync(quarantinePath) || !(await fs.promises.lstat(quarantinePath)).isFile()) {
         return false
       }
       
-      await fs.promises.copyFile(quarantinePath, restorePath)
+      await fs.promises.copyFile(quarantinePath, restorePath, fs.constants.COPYFILE_EXCL)
       await fs.promises.unlink(quarantinePath)
       
       this.emit('file-restored', { fileName, restorePath })
