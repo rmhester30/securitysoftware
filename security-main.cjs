@@ -3,6 +3,7 @@ const path = require('path');
 const chokidar = require('chokidar');
 const { EventEmitter } = require('events');
 const os = require('os');
+const { randomUUID } = require('crypto');
 
 class RansomwareProtectionService extends EventEmitter {
   constructor(quarantineDirectory = './quarantine') {
@@ -11,12 +12,12 @@ class RansomwareProtectionService extends EventEmitter {
     this.threatLog = [];
     this.quarantineDir = path.resolve(quarantineDirectory);
     this.protectionStatus = {
-      realTimeScanning: true,
+      realTimeScanning: false,
       behaviorMonitoring: true,
-      networkTrafficAnalysis: true,
-      backupProtection: true,
-      processInjectionDetection: true,
-      cryptolockerPrevention: true
+      networkTrafficAnalysis: false,
+      backupProtection: false,
+      processInjectionDetection: false,
+      cryptolockerPrevention: false
     };
     
     this.suspiciousExtensions = new Set([
@@ -37,9 +38,15 @@ class RansomwareProtectionService extends EventEmitter {
 
     this.rapidFileModificationThreshold = 50;
     this.recentFileModifications = new Map();
+    this.canaries = new Set();
+    this.lastBurst = new Map();
+    this.readyWatchers = new Set();
     
     this.ensureQuarantineDirectory();
   }
+
+  registerCanary(filePath) { this.canaries.add(path.resolve(filePath)); }
+  unregisterCanary(filePath) { this.canaries.delete(path.resolve(filePath)); }
 
   ensureQuarantineDirectory() {
     if (!fs.existsSync(this.quarantineDir)) {
@@ -71,9 +78,20 @@ class RansomwareProtectionService extends EventEmitter {
       watcher
         .on('add', (filePath) => this.handleFileEvent(filePath, 'add'))
         .on('change', (filePath) => this.handleFileEvent(filePath, 'change'))
-        .on('unlink', (filePath) => this.handleFileEvent(filePath, 'unlink'));
+        .on('unlink', (filePath) => this.handleFileEvent(filePath, 'unlink'))
+        .on('ready', () => {
+          if (this.watchers.get(watchPath) !== watcher) return;
+          this.readyWatchers.add(watchPath);
+          this.protectionStatus.realTimeScanning = this.readyWatchers.size === this.watchers.size;
+        })
+        .on('error', error => {
+          this.readyWatchers.delete(watchPath);
+          this.protectionStatus.realTimeScanning = false;
+          this.emit('monitoring-error', { watchPath, error: String(error) });
+        });
 
       this.watchers.set(watchPath, watcher);
+      this.protectionStatus.realTimeScanning = false;
     });
 
     this.emit('protection-started', { watchPaths });
@@ -84,6 +102,10 @@ class RansomwareProtectionService extends EventEmitter {
       watcher.close();
     });
     this.watchers.clear();
+    this.readyWatchers.clear();
+    this.recentFileModifications.clear();
+    this.lastBurst.clear();
+    this.protectionStatus.realTimeScanning = false;
     this.emit('protection-stopped');
   }
 
@@ -92,6 +114,9 @@ class RansomwareProtectionService extends EventEmitter {
     
     try {
       this.trackFileModification(filePath, timestamp);
+      if (this.canaries.has(path.resolve(filePath))) {
+        this.reportThreat({ id: randomUUID(), name: 'Ransomware canary changed', severity: 'critical', status: 'detected', detection: 'Behavioral Canary', timestamp: timestamp.toISOString(), source: filePath, confidence: 80, actions: ['Investigate originating process', 'Review authorized containment'], filePath });
+      }
       
       if (eventType === 'unlink') {
         return;
@@ -113,12 +138,7 @@ class RansomwareProtectionService extends EventEmitter {
       
       if (threats.length > 0) {
         threats.forEach(threat => {
-          this.threatLog.push(threat);
-          this.emit('threat-detected', threat);
-          
-          if (threat.severity === 'critical') {
-            this.quarantineFile(filePath, threat.id);
-          }
+          this.reportThreat(threat); // Observe only; never remove user data based on file heuristics.
         });
       }
 
@@ -128,31 +148,32 @@ class RansomwareProtectionService extends EventEmitter {
   }
 
   trackFileModification(filePath, timestamp) {
-    const directory = path.dirname(filePath);
-    
-    if (!this.recentFileModifications.has(directory)) {
-      this.recentFileModifications.set(directory, []);
+    const directory = path.dirname(path.resolve(filePath))
+    const now = timestamp.getTime()
+    const cutoff = now - 60_000
+    // Bound state and expire inactive directories.
+    for (const [dir, files] of this.recentFileModifications) {
+      for (const [file, time] of files) if (time <= cutoff) files.delete(file)
+      if (!files.size) { this.recentFileModifications.delete(dir); this.lastBurst.delete(dir) }
     }
-    
-    const modifications = this.recentFileModifications.get(directory);
-    modifications.push(timestamp);
-    
-    const oneMinuteAgo = new Date(timestamp.getTime() - 60000);
-    const recentModifications = modifications.filter(t => t > oneMinuteAgo);
-    this.recentFileModifications.set(directory, recentModifications);
-    
-    if (recentModifications.length > this.rapidFileModificationThreshold) {
+    if (!this.recentFileModifications.has(directory) && this.recentFileModifications.size >= 1024) {
+      const oldest = this.recentFileModifications.keys().next().value
+      if (oldest !== undefined) { this.recentFileModifications.delete(oldest); this.lastBurst.delete(oldest) }
+    }
+    const files = this.recentFileModifications.get(directory) ?? new Map<string, number>()
+    files.set(path.resolve(filePath), now)
+    if (files.size > 256) {
+      const oldest = files.keys().next().value
+      if (oldest !== undefined) files.delete(oldest)
+    }
+    this.recentFileModifications.set(directory, files)
+    if (files.size >= this.rapidFileModificationThreshold && now - (this.lastBurst.get(directory) ?? -Infinity) >= 60_000) {
+      this.lastBurst.set(directory, now)
       this.reportThreat({
-        id: `RW-${Date.now()}-RAPID`,
-        name: 'Rapid File Modification Detected',
-        severity: 'high',
-        status: 'detected',
-        detection: 'Behavioral Analysis',
-        timestamp: timestamp.toLocaleTimeString(),
-        source: directory,
-        confidence: 85,
-        actions: ['Directory Monitoring Increased']
-      });
+        id: randomUUID(), name: 'Rapid distinct file modifications', severity: 'high',
+        status: 'detected', detection: 'Behavioral Analysis', timestamp: timestamp.toISOString(),
+        source: directory, confidence: 60, actions: ['Investigate file activity', 'Correlate endpoint process telemetry']
+      })
     }
   }
 
@@ -163,14 +184,14 @@ class RansomwareProtectionService extends EventEmitter {
 
     if (this.suspiciousExtensions.has(fileExt)) {
       threats.push({
-        id: `RW-${Date.now()}-EXT`,
+        id: randomUUID(),
         name: 'Suspicious File Extension',
         severity: 'high',
         status: 'detected',
         detection: 'Signature Analysis',
-        timestamp: fileEvent.timestamp.toLocaleTimeString(),
+        timestamp: fileEvent.timestamp.toISOString(),
         source: filePath,
-        confidence: 90,
+        confidence: 60,
         actions: ['File Flagged'],
         filePath
       });
@@ -179,15 +200,15 @@ class RansomwareProtectionService extends EventEmitter {
     const matchesPattern = this.suspiciousPatterns.some(pattern => pattern.test(fileName));
     if (matchesPattern) {
       threats.push({
-        id: `RW-${Date.now()}-PATTERN`,
+        id: randomUUID(),
         name: 'Ransomware File Pattern',
         severity: 'critical',
         status: 'detected',
         detection: 'Heuristic Analysis',
-        timestamp: fileEvent.timestamp.toLocaleTimeString(),
+        timestamp: fileEvent.timestamp.toISOString(),
         source: filePath,
-        confidence: 95,
-        actions: ['File Quarantined'],
+        confidence: 65,
+        actions: ['Review suspicious filename'],
         filePath
       });
     }
@@ -195,22 +216,9 @@ class RansomwareProtectionService extends EventEmitter {
     return threats;
   }
 
-  async quarantineFile(filePath, threatId) {
-    try {
-      const fileName = path.basename(filePath);
-      const quarantinePath = path.join(this.quarantineDir, `${threatId}_${fileName}`);
-      
-      await fs.promises.copyFile(filePath, quarantinePath);
-      await fs.promises.unlink(filePath);
-      
-      this.emit('file-quarantined', { originalPath: filePath, quarantinePath, threatId });
-    } catch (error) {
-      console.error('Failed to quarantine file:', error);
-    }
-  }
-
   reportThreat(threat) {
     this.threatLog.push(threat);
+    if (this.threatLog.length > 10000) this.threatLog.shift();
     this.emit('threat-detected', threat);
   }
 
@@ -232,34 +240,34 @@ class RansomwareProtectionService extends EventEmitter {
 
     const engines = {
       behavioral: { 
-        status: 'active', 
+        status: this.protectionStatus.realTimeScanning ? 'active' : 'inactive', 
         threats: threatLog.filter(t => t.detection.includes('Behavioral')).length, 
-        accuracy: 99.7, 
-        lastUpdate: 'Live' 
+        accuracy: null, 
+        lastUpdate: 'Not benchmarked' 
       },
       signature: { 
-        status: 'active', 
+        status: this.protectionStatus.realTimeScanning ? 'active' : 'inactive', 
         threats: threatLog.filter(t => t.detection.includes('Signature')).length, 
-        accuracy: 98.2, 
-        lastUpdate: '2 min ago' 
+        accuracy: null, 
+        lastUpdate: 'Not benchmarked' 
       },
       heuristic: { 
-        status: 'active', 
+        status: this.protectionStatus.realTimeScanning ? 'active' : 'inactive', 
         threats: threatLog.filter(t => t.detection.includes('Heuristic')).length, 
-        accuracy: 97.9, 
-        lastUpdate: 'Live' 
+        accuracy: null, 
+        lastUpdate: 'Not benchmarked' 
       },
       aiMl: { 
-        status: 'active', 
+        status: 'not implemented', 
         threats: threatLog.filter(t => t.detection.includes('AI') || t.detection.includes('ML')).length, 
-        accuracy: 99.9, 
-        lastUpdate: 'Live' 
+        accuracy: null, 
+        lastUpdate: 'Not benchmarked' 
       },
       honeypot: { 
-        status: 'active', 
+        status: this.protectionStatus.realTimeScanning ? 'active' : 'inactive', 
         threats: 0, 
-        accuracy: 100, 
-        lastUpdate: '15 min ago' 
+        accuracy: null, 
+        lastUpdate: 'Not benchmarked' 
       }
     };
 
