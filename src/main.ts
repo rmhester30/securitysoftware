@@ -3,24 +3,10 @@ import './auth-init'
 
 let currentView = 'platform'
 let securityData: any = {
-  engines: {
-    behavioral: { status: 'active', threats: 0, accuracy: 99.7, lastUpdate: 'Live' },
-    signature: { status: 'active', threats: 0, accuracy: 98.2, lastUpdate: '2 min ago' },
-    heuristic: { status: 'active', threats: 0, accuracy: 97.9, lastUpdate: 'Live' },
-    aiMl: { status: 'active', threats: 0, accuracy: 99.9, lastUpdate: 'Live' },
-    honeypot: { status: 'active', threats: 0, accuracy: 100, lastUpdate: '15 min ago' }
-  },
+  engines: Object.fromEntries(['behavioral','signature','heuristic','aiMl','honeypot'].map(key => [key, {status:'inactive', threats:0, accuracy:null}])),
   activeThreats: [],
-  protectionStatus: {
-    realTimeScanning: true,
-    behaviorMonitoring: true,
-    networkTrafficAnalysis: true,
-    backupProtection: true,
-    processInjectionDetection: true,
-    cryptolockerPrevention: true,
-    isActive: true,
-    uptime: 0
-  }
+  protectionStatus: { realTimeScanning:false, isActive:false, uptime:0 },
+  monitor: { mode:'monitor', watchedPaths:[], readyPaths:[], canaryCount:0, errors:[], automaticContainment:false }
 }
 let userRole: 'admin' | 'user' = 'admin' // Default to admin for demo purposes
 let dropdownStates: Record<string, boolean> = {}
@@ -5637,421 +5623,44 @@ function renderSecurityTraining(): string {
   `
 }
 
+function ransomEscape(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] ?? c))
+}
+
 function renderRansomwareProtection(): string {
-  // Use security data from main process
-  const detectionStatus = {
-    engines: securityData.engines,
-    protection: securityData.protectionStatus
-  }
-
-  const activeThreats = securityData.activeThreats
-
-  const protectedAssets = [
-    { type: 'Critical Databases', count: 47, status: 'protected', lastBackup: '2 hours ago', integrity: 100 },
-    { type: 'Document Repositories', count: 234, status: 'protected', lastBackup: '1 hour ago', integrity: 100 },
-    { type: 'Application Data', count: 156, status: 'protected', lastBackup: '30 min ago', integrity: 100 },
-    { type: 'System Configurations', count: 89, status: 'protected', lastBackup: '15 min ago', integrity: 100 },
-    { type: 'User Files', count: 1847, status: 'protected', lastBackup: '5 min ago', integrity: 100 }
-  ]
-
-  const detectionTechniques = [
-    { 
-      name: 'File System Monitoring',
-      description: 'Real-time detection of suspicious file operations',
-      accuracy: 99.8,
-      active: true,
-      detections: 234
-    },
-    { 
-      name: 'Process Behavior Analysis',
-      description: 'ML-powered analysis of process execution patterns',
-      accuracy: 99.9,
-      active: true,
-      detections: 189
-    },
-    { 
-      name: 'Network Traffic Inspection',
-      description: 'Deep packet inspection for C2 communications',
-      accuracy: 98.7,
-      active: true,
-      detections: 67
-    },
-    { 
-      name: 'Crypto-Mining Detection',
-      description: 'Detection of unauthorized cryptocurrency mining',
-      accuracy: 99.2,
-      active: true,
-      detections: 45
-    },
-    { 
-      name: 'Shadow Copy Protection',
-      description: 'Prevention of backup deletion attempts',
-      accuracy: 100,
-      active: true,
-      detections: 23
-    },
-    { 
-      name: 'Registry Monitoring',
-      description: 'Real-time protection of critical registry keys',
-      accuracy: 99.5,
-      active: true,
-      detections: 156
-    }
-  ]
-
-  const ransomwareFamilies = [
-    { name: 'WannaCry/WannaCrypt', detections: 45, blocked: 45, trend: 'stable' },
-    { name: 'Ryuk', detections: 23, blocked: 22, trend: 'increasing' },
-    { name: 'LockBit', detections: 34, blocked: 34, trend: 'decreasing' },
-    { name: 'BlackCat/ALPHV', detections: 12, blocked: 12, trend: 'stable' },
-    { name: 'Conti', detections: 18, blocked: 18, trend: 'decreasing' },
-    { name: 'REvil/Sodinokibi', detections: 8, blocked: 8, trend: 'stable' }
-  ]
-
-  const totalThreats = Object.values(detectionStatus.engines).reduce((sum, engine: any) => sum + engine.threats, 0)
-  const avgAccuracy = Object.values(detectionStatus.engines).reduce((sum: number, engine: any) => sum + engine.accuracy, 0) / Object.keys(detectionStatus.engines).length
-
+  const data = securityData
+  const monitor = data.monitor ?? {}
+  const threats = Array.isArray(data.activeThreats) ? data.activeThreats : []
+  const status = data.protectionStatus?.realTimeScanning ? 'Monitoring' : data.protectionStatus?.isActive ? 'Starting or degraded' : 'Not monitoring'
+  const engines = Object.entries(data.engines ?? {})
   return `
     <div class="ransomware-protection-interface">
-      <div class="ransomware-header">
-        <div class="ransomware-title">
-          <h1>🚫 Advanced Ransomware Protection</h1>
-          <div class="protection-status">
-            <span class="status-indicator protected">
-              🛡️ MAXIMUM PROTECTION ACTIVE
-            </span>
-            <span class="threat-count">${totalThreats} Threats Detected Today</span>
-          </div>
-        </div>
-        
-        <div class="ransomware-controls">
-          <button class="action-btn primary">
-            <span class="btn-icon">🔬</span>
-            Deep Scan
-          </button>
-          <button class="action-btn">
-            <span class="btn-icon">⚙️</span>
-            Configure Engines
-          </button>
-          <button class="action-btn">
-            <span class="btn-icon">📊</span>
-            Threat Report
-          </button>
-          <button class="action-btn emergency">
-            <span class="btn-icon">🚨</span>
-            Emergency Response
-          </button>
-        </div>
+      <div class="ransomware-header"><div class="ransomware-title">
+        <h1>RansomShield</h1>
+        <p>Filesystem detection and incident review — monitor only. No automatic blocking.</p>
+        <p>${window.electronAPI ? ransomEscape(status) : 'Desktop runtime unavailable'}</p>
+      </div></div>
+      <div class="protection-grid">
+        <div class="protection-card"><h3>Watched directories</h3><p>${(monitor.watchedPaths ?? []).length}</p></div>
+        <div class="protection-card"><h3>Ready watchers</h3><p>${(monitor.readyPaths ?? []).length}</p></div>
+        <div class="protection-card"><h3>Registered canaries</h3><p>${Number(monitor.canaryCount ?? 0)}</p></div>
+        <div class="protection-card"><h3>Recent alerts (5 min)</h3><p>${threats.length}</p></div>
       </div>
-      
-      <div class="protection-overview">
-        <div class="protection-grid">
-          <div class="protection-card critical">
-            <div class="card-header">
-              <div class="card-icon">🧠</div>
-              <div class="card-title">AI/ML Detection Engine</div>
-              <div class="status-badge active">ACTIVE</div>
-            </div>
-            <div class="card-metrics">
-              <div class="metric-large">${detectionStatus.engines.aiMl.threats}</div>
-              <div class="metric-label">Threats Detected</div>
-              <div class="accuracy-meter">
-                <div class="accuracy-fill" style="width: ${detectionStatus.engines.aiMl.accuracy}%"></div>
-                <span class="accuracy-text">${detectionStatus.engines.aiMl.accuracy}% Accuracy</span>
-              </div>
-            </div>
-          </div>
-          
-          <div class="protection-card high">
-            <div class="card-header">
-              <div class="card-icon">👁️</div>
-              <div class="card-title">Behavioral Analysis</div>
-              <div class="status-badge active">LIVE</div>
-            </div>
-            <div class="card-metrics">
-              <div class="metric-large">${detectionStatus.engines.behavioral.threats}</div>
-              <div class="metric-label">Suspicious Behaviors</div>
-              <div class="accuracy-meter">
-                <div class="accuracy-fill" style="width: ${detectionStatus.engines.behavioral.accuracy}%"></div>
-                <span class="accuracy-text">${detectionStatus.engines.behavioral.accuracy}% Accuracy</span>
-              </div>
-            </div>
-          </div>
-          
-          <div class="protection-card medium">
-            <div class="card-header">
-              <div class="card-icon">🔍</div>
-              <div class="card-title">Heuristic Scanner</div>
-              <div class="status-badge active">ACTIVE</div>
-            </div>
-            <div class="card-metrics">
-              <div class="metric-large">${detectionStatus.engines.heuristic.threats}</div>
-              <div class="metric-label">Heuristic Matches</div>
-              <div class="accuracy-meter">
-                <div class="accuracy-fill" style="width: ${detectionStatus.engines.heuristic.accuracy}%"></div>
-                <span class="accuracy-text">${detectionStatus.engines.heuristic.accuracy}% Accuracy</span>
-              </div>
-            </div>
-          </div>
-          
-          <div class="protection-card signature">
-            <div class="card-header">
-              <div class="card-icon">📝</div>
-              <div class="card-title">Signature Engine</div>
-              <div class="status-badge active">UPDATED</div>
-            </div>
-            <div class="card-metrics">
-              <div class="metric-large">${detectionStatus.engines.signature.threats}</div>
-              <div class="metric-label">Signature Matches</div>
-              <div class="accuracy-meter">
-                <div class="accuracy-fill" style="width: ${detectionStatus.engines.signature.accuracy}%"></div>
-                <span class="accuracy-text">${detectionStatus.engines.signature.accuracy}% Accuracy</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      
-      <div class="ransomware-tabs">
-        <div class="tab active" data-tab="threats">Active Threats</div>
-        <div class="tab" data-tab="protection">Protection Status</div>
-        <div class="tab" data-tab="techniques">Detection Techniques</div>
-        <div class="tab" data-tab="families">Threat Families</div>
-        <div class="tab" data-tab="response">Incident Response</div>
-      </div>
-      
-      <div class="tab-content active" id="threats-tab">
-        <div class="threats-header">
-          <div class="threats-summary">
-            <div class="summary-item critical">
-              <span class="summary-count">${activeThreats.filter((t: any) => t.severity === 'critical').length}</span>
-              <span class="summary-label">Critical Threats</span>
-            </div>
-            <div class="summary-item blocked">
-              <span class="summary-count">${activeThreats.filter((t: any) => t.status === 'blocked').length}</span>
-              <span class="summary-label">Blocked</span>
-            </div>
-            <div class="summary-item contained">
-              <span class="summary-count">${activeThreats.filter((t: any) => t.status === 'contained').length}</span>
-              <span class="summary-label">Contained</span>
-            </div>
-            <div class="summary-item accuracy">
-              <span class="summary-count">${avgAccuracy.toFixed(1)}%</span>
-              <span class="summary-label">Avg Accuracy</span>
-            </div>
-          </div>
-        </div>
-        
-        <div class="threats-table">
-          <div class="table-header">
-            <div class="col">Threat ID</div>
-            <div class="col">Ransomware Family</div>
-            <div class="col">Severity</div>
-            <div class="col">Status</div>
-            <div class="col">Detection Engine</div>
-            <div class="col">Confidence</div>
-            <div class="col">Source</div>
-            <div class="col">Actions Taken</div>
-            <div class="col">Timeline</div>
-          </div>
-          
-          ${activeThreats.map((threat: any) => `
-            <div class="table-row ${threat.severity} ${threat.status}">
-              <div class="col">
-                <span class="threat-id">${threat.id}</span>
-              </div>
-              <div class="col">
-                <div class="threat-name">${threat.name}</div>
-              </div>
-              <div class="col">
-                <span class="severity-badge ${threat.severity}">
-                  ${threat.severity === 'critical' ? '🔴' : '🟡'} ${threat.severity.toUpperCase()}
-                </span>
-              </div>
-              <div class="col">
-                <span class="status-badge ${threat.status}">
-                  ${threat.status === 'blocked' ? '🚫' : threat.status === 'contained' ? '🔒' : '🔍'} 
-                  ${threat.status.toUpperCase()}
-                </span>
-              </div>
-              <div class="col">
-                <div class="detection-engine">${threat.detection}</div>
-              </div>
-              <div class="col">
-                <div class="confidence-meter">
-                  <div class="confidence-fill" style="width: ${threat.confidence}%"></div>
-                  <span class="confidence-text">${threat.confidence}%</span>
-                </div>
-              </div>
-              <div class="col">
-                <code class="source-file">${threat.source}</code>
-              </div>
-              <div class="col">
-                <div class="actions-list">
-                  ${threat.actions.map((action: any) => `
-                    <div class="action-item">✓ ${action}</div>
-                  `).join('')}
-                </div>
-              </div>
-              <div class="col">
-                <div class="threat-timestamp">${threat.timestamp}</div>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-      
-      <div class="protection-techniques">
-        <h3>🔬 Advanced Detection Techniques</h3>
-        <div class="techniques-grid">
-          ${detectionTechniques.map(technique => `
-            <div class="technique-card ${technique.active ? 'active' : 'inactive'}">
-              <div class="technique-header">
-                <div class="technique-name">${technique.name}</div>
-                <div class="technique-status">
-                  ${technique.active ? '🟢 ACTIVE' : '🔴 INACTIVE'}
-                </div>
-              </div>
-              <div class="technique-description">${technique.description}</div>
-              <div class="technique-metrics">
-                <div class="metric-row">
-                  <span class="metric-label">Accuracy:</span>
-                  <span class="metric-value">${technique.accuracy}%</span>
-                </div>
-                <div class="metric-row">
-                  <span class="metric-label">Detections Today:</span>
-                  <span class="metric-value">${technique.detections}</span>
-                </div>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-      
-      <div class="asset-protection">
-        <h3>🛡️ Protected Asset Categories</h3>
-        <div class="assets-table">
-          <div class="table-header">
-            <div class="col">Asset Type</div>
-            <div class="col">Count</div>
-            <div class="col">Protection Status</div>
-            <div class="col">Last Backup</div>
-            <div class="col">Integrity</div>
-            <div class="col">Actions</div>
-          </div>
-          
-          ${protectedAssets.map(asset => `
-            <div class="table-row protected">
-              <div class="col">
-                <div class="asset-type">${asset.type}</div>
-              </div>
-              <div class="col">
-                <span class="asset-count">${asset.count}</span>
-              </div>
-              <div class="col">
-                <span class="protection-badge ${asset.status}">
-                  🛡️ ${asset.status.toUpperCase()}
-                </span>
-              </div>
-              <div class="col">
-                <div class="backup-time">${asset.lastBackup}</div>
-              </div>
-              <div class="col">
-                <div class="integrity-meter">
-                  <div class="integrity-fill" style="width: ${asset.integrity}%"></div>
-                  <span class="integrity-text">${asset.integrity}%</span>
-                </div>
-              </div>
-              <div class="col">
-                <button class="action-btn small">Verify</button>
-                <button class="action-btn small">Backup Now</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-      
-      <div class="threat-families-overview">
-        <h3>🦠 Ransomware Family Intelligence</h3>
-        <div class="families-grid">
-          ${ransomwareFamilies.map(family => `
-            <div class="family-card">
-              <div class="family-header">
-                <div class="family-name">${family.name}</div>
-                <div class="family-trend ${family.trend}">
-                  ${family.trend === 'increasing' ? '📈' : family.trend === 'decreasing' ? '📉' : '➡️'}
-                  ${family.trend.toUpperCase()}
-                </div>
-              </div>
-              <div class="family-stats">
-                <div class="stat-item">
-                  <span class="stat-value">${family.detections}</span>
-                  <span class="stat-label">Detections</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-value">${family.blocked}</span>
-                  <span class="stat-label">Blocked</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-value">${Math.round((family.blocked / family.detections) * 100)}%</span>
-                  <span class="stat-label">Success Rate</span>
-                </div>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-      
-      <div class="emergency-response">
-        <h3>🚨 Emergency Response Protocols</h3>
-        <div class="response-actions">
-          <div class="response-action critical">
-            <div class="action-icon">🔥</div>
-            <div class="action-details">
-              <div class="action-title">Immediate Isolation</div>
-              <div class="action-description">Instantly isolate infected endpoints from network</div>
-            </div>
-            <button class="action-btn emergency">ACTIVATE</button>
-          </div>
-          
-          <div class="response-action high">
-            <div class="action-icon">💾</div>
-            <div class="action-details">
-              <div class="action-title">Emergency Backup</div>
-              <div class="action-description">Trigger immediate backup of all critical systems</div>
-            </div>
-            <button class="action-btn primary">START BACKUP</button>
-          </div>
-          
-          <div class="response-action medium">
-            <div class="action-icon">🔄</div>
-            <div class="action-details">
-              <div class="action-title">System Rollback</div>
-              <div class="action-description">Rollback to last known good configuration</div>
-            </div>
-            <button class="action-btn">INITIATE</button>
-          </div>
-        </div>
-      </div>
-      
-      <div class="realtime-monitoring">
-        <h3>📊 Real-Time Monitoring Dashboard</h3>
-        <div class="monitoring-charts">
-          <div class="chart-container">
-            <div class="chart-title">Threat Detection Rate (Last 24h)</div>
-            <div class="chart-placeholder">
-              📈 Live threat detection visualization would be displayed here
-            </div>
-          </div>
-          
-          <div class="chart-container">
-            <div class="chart-title">Protection Efficacy</div>
-            <div class="chart-placeholder">
-              🎯 Real-time protection success rate metrics
-            </div>
-          </div>
-        </div>
-      </div>
+      <p>Configure monitored folders and existing decoy files in the local ransomshield.json configuration. Restart the desktop application to apply changes.</p>
+      <p>Detection accuracy: not benchmarked. Process attribution, network isolation and backup recovery are not implemented.</p>
+      ${(monitor.errors ?? []).map((error: unknown) => `<p role="alert">${ransomEscape(error)}</p>`).join('')}
+      <h2>Detection engines</h2>
+      <div class="protection-grid">${engines.map(([name, item]: [string, any]) => `<div class="protection-card"><h3>${ransomEscape(name)}</h3><p>${ransomEscape(item.status)} · ${Number(item.threats ?? 0)} alerts</p></div>`).join('')}</div>
+      <h2>Recent incident evidence</h2>
+      ${threats.length ? threats.map((threat: any) => `
+        <article class="protection-card">
+          <h3>${ransomEscape(threat.name)}</h3>
+          <p>${ransomEscape(threat.severity)} · ${ransomEscape(threat.status)} · ${ransomEscape(threat.timestamp)}</p>
+          <p><code>${ransomEscape(threat.source)}</code></p>
+          <p>Heuristic score: ${ransomEscape(threat.confidence)} (uncalibrated)</p>
+          <p>Recommended review: ${ransomEscape((threat.actions ?? []).join('; '))}</p>
+          <p>Containment requires trusted process attribution, authorized endpoint controls and impact review.</p>
+        </article>`).join('') : '<p>No recent alerts received. This does not establish absence of threats.</p>'}
     </div>
   `
 }
