@@ -119,12 +119,37 @@ function initializeSecurity() {
       }
     });
     
-    // Start protection
-    securityService.startProtection();
+    // Local administrator-managed configuration; no renderer-supplied file paths.
+    const configPath = path.join(app.getPath('userData'), 'ransomshield.json');
+    let config = { watchPaths: [], canaries: [] };
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (!Array.isArray(parsed.watchPaths) || !Array.isArray(parsed.canaries) ||
+          ![...parsed.watchPaths, ...parsed.canaries].every(p => typeof p === 'string' && path.isAbsolute(p))) {
+        throw new Error('Invalid RansomShield configuration');
+      }
+      config = parsed;
+    }
+    securityService.configuredPaths = [...new Set(config.watchPaths.map(p => fs.realpathSync(p)))];
+    for (const p of config.canaries) {
+      const resolved = fs.realpathSync(p);
+      if (!fs.statSync(resolved).isFile() || !securityService.configuredPaths.some(root => {
+        const relative = path.relative(root, resolved);
+        return relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+      })) throw new Error('Canary must be an existing file inside a configured directory');
+      securityService.registerCanary(resolved);
+    }
+    for (const event of ['monitoring-state-changed', 'monitoring-error', 'protection-stopped']) {
+      securityService.on(event, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('security-update', securityService.getRealtimeStats());
+      });
+    }
+    if (securityService.configuredPaths.length) securityService.startProtection(securityService.configuredPaths);
     
     console.log('Security service initialized successfully');
   } catch (error) {
     console.error('Failed to initialize security service:', error);
+    if (securityService) { securityService.destroy(); securityService = null; }
   }
 }
 
@@ -169,7 +194,8 @@ function setupIPCHandlers() {
 
   ipcMain.handle('start-protection', () => {
     if (securityService) {
-      securityService.startProtection();
+      if (!securityService.configuredPaths?.length) return false;
+      securityService.startProtection(securityService.configuredPaths);
       return true;
     }
     return false;
@@ -181,6 +207,11 @@ function setupIPCHandlers() {
       return true;
     }
     return false;
+  });
+
+  ipcMain.handle('get-ransomshield-plan', (event, threatId) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || typeof threatId !== 'string') return null;
+    return securityService?.getContainmentPlan(threatId) ?? null;
   });
 
   // Authentication handlers
