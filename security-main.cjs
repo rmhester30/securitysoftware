@@ -41,6 +41,9 @@ class RansomwareProtectionService extends EventEmitter {
     this.canaries = new Set();
     this.lastBurst = new Map();
     this.readyWatchers = new Set();
+    this.monitoringErrors = new Map();
+    this.startedAt = null;
+    this.policy = { mode: 'monitor', automaticContainment: false };
     
     this.ensureQuarantineDirectory();
   }
@@ -55,6 +58,7 @@ class RansomwareProtectionService extends EventEmitter {
   }
 
   startProtection(watchPaths = [os.homedir()]) {
+    if (!this.startedAt) this.startedAt = Date.now();
     watchPaths.forEach(watchPath => {
       if (this.watchers.has(watchPath)) {
         return;
@@ -82,10 +86,13 @@ class RansomwareProtectionService extends EventEmitter {
         .on('ready', () => {
           if (this.watchers.get(watchPath) !== watcher) return;
           this.readyWatchers.add(watchPath);
-          this.protectionStatus.realTimeScanning = this.readyWatchers.size === this.watchers.size;
+          this.protectionStatus.realTimeScanning = this.readyWatchers.size === this.watchers.size && this.monitoringErrors.size === 0;
+          this.emit('monitoring-state-changed');
         })
         .on('error', error => {
+          if (this.watchers.get(watchPath) !== watcher) return;
           this.readyWatchers.delete(watchPath);
+          this.monitoringErrors.set(watchPath, String(error));
           this.protectionStatus.realTimeScanning = false;
           this.emit('monitoring-error', { watchPath, error: String(error) });
         });
@@ -103,6 +110,8 @@ class RansomwareProtectionService extends EventEmitter {
     });
     this.watchers.clear();
     this.readyWatchers.clear();
+    this.monitoringErrors.clear();
+    this.startedAt = null;
     this.recentFileModifications.clear();
     this.lastBurst.clear();
     this.protectionStatus.realTimeScanning = false;
@@ -230,6 +239,16 @@ class RansomwareProtectionService extends EventEmitter {
     return { ...this.protectionStatus };
   }
 
+  getContainmentPlan(threatId) {
+    const threat = this.threatLog.find(item => item.id === threatId);
+    if (!threat) return null;
+    return {
+      threatId, mode: this.policy.mode, status: 'review-required',
+      executable: false, reason: 'Filesystem alerts do not identify the responsible process or establish enforcement authorization.',
+      steps: ['Preserve incident evidence', 'Verify responsible process and endpoint using trusted EDR telemetry', 'Review affected assets and business dependencies', 'Authorize containment through an authenticated security control', 'Verify outcome and recovery readiness']
+    };
+  }
+
   getRealtimeStats() {
     const threatLog = this.getThreatLog();
     const recentThreats = threatLog.filter(threat => {
@@ -264,8 +283,8 @@ class RansomwareProtectionService extends EventEmitter {
         lastUpdate: 'Not benchmarked' 
       },
       honeypot: { 
-        status: this.protectionStatus.realTimeScanning ? 'active' : 'inactive', 
-        threats: 0, 
+        status: this.canaries.size && this.protectionStatus.realTimeScanning ? 'active' : 'inactive', 
+        threats: threatLog.filter(t => t.detection === 'Behavioral Canary').length, 
         accuracy: null, 
         lastUpdate: 'Not benchmarked' 
       }
@@ -274,10 +293,11 @@ class RansomwareProtectionService extends EventEmitter {
     return {
       engines,
       activeThreats: recentThreats,
+      monitor: { mode: this.policy.mode, watchedPaths: [...this.watchers.keys()], readyPaths: [...this.readyWatchers], canaryCount: this.canaries.size, errors: [...this.monitoringErrors.values()], automaticContainment: false },
       protectionStatus: {
         ...this.protectionStatus,
         isActive: this.watchers.size > 0,
-        uptime: 0
+        uptime: this.startedAt ? Date.now() - this.startedAt : 0
       }
     };
   }
