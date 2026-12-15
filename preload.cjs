@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
   // Security data retrieval
   getSecurityData: () => ipcRenderer.invoke('get-security-data'),
+  getRansomShieldPlan: (threatId) => ipcRenderer.invoke('get-ransomshield-plan', threatId),
 
   // Protection controls
   startProtection: () => ipcRenderer.invoke('start-protection'),
